@@ -1,7 +1,6 @@
 # IsaacSimPolishingProject
 isaac sim polishing simulation
 
-
 # HPDC Die Finishing — Robotic Simulation
 
 Isaac Sim / Isaac Lab simulation of robotic finishing for high-pressure die casting (HPDC) dies.
@@ -55,6 +54,60 @@ Grit sizes per stage are set in `configs/tools.yaml` and confirmed by the proces
 - **Surface finish:** micro-roughness is not simulated. Ra is predicted from the final grit and number of passes, using a lookup table from coupon trials.
 - **Tool changes:** each stage runs over all six sectors before the next tool is picked, which keeps tool changes to one per stage.
 - **Handshake:** `index_request` and `in_position` are published as ROS 2 topics, so the same signals can later drive the real turntable PLC (through BREWS). The robot is interlocked while the table moves.
+
+---
+
+## Hardware and sensors (decided by simulation)
+
+No hardware is bought before the week 11 freeze. Each candidate is a **hardware profile** in `configs/hardware/`, run through the S1–S10 scenarios, and ruled out only by the failures it causes.
+
+> **Key constraint:** a 5 kg cobot such as the UR5e repeats its pose to ±0.03 mm (30 µm), which is larger than the 20 µm target. Material removal is therefore set by **contact force × time**, not robot position, and every run injects this pose error.
+
+**Robot and tools**
+
+| Item | Candidates | Simulated | Ruled out if |
+| --- | --- | --- | --- |
+| Robot arm | A: 5 kg cobot (e.g. UR5e, 850 mm reach) · B: 7.5 kg cobot (e.g. UR7e-920, 920 mm reach) | Payload vs tool CoG per pose, joint torque, reach, pose error | Payload/torque exceeded; target out of reach |
+| Tool changer + rack | Light automatic cobot changer (~0.35 kg) | Mass, length offset, change time | Cycle time over target |
+| Reciprocating handpiece (stones, fiber stones, diamond files) | Pneumatic vs electric | Mass, CoG, stroke length and rate | Removal too slow on H13; payload exceeded |
+| Orbital sander (emery) | Compact random-orbital | Pad size, orbit, compliance | Cannot reach fillets; Ra misses target |
+| Compliance | Passive spring/foam holder vs active contact flange (100 N class, ~4 kg kit) | Stiffness and damping, or flange force loop | Force ripple outside band; stone not flat on surface |
+| Process media | Oil feed (stones), dust extraction (emery) | Hose mass and drag | Not deciding |
+
+**Sensors**
+
+| Sensor | Candidates | Simulated | Ruled out if |
+| --- | --- | --- | --- |
+| Force/torque | Built-in flange sensor (UR5e: ±50 N range, ±3.5 N precision, ±4.0 N accuracy) vs external 6-axis | Noise, bias, drift | Force error outside band in fine stages |
+| 3D scanner | Fixed above turntable (scans per sector) vs line profiler on robot | Point noise, resolution, gaps | Measurement error too close to 20 µm; registration residual too high |
+| Tool-length check | Touch plate vs laser tool setter | Error after stone wear | Over-removal from stale tool length |
+| Turntable encoder + in-position | Indexing table, PLC I/O | Index error, backlash, settle time | Sector seams out of tolerance |
+| Die locating after index | Force touch-off vs touch probe | Locating error | Sector toolpaths misaligned |
+| Tool-ID / tool-present | Part of tool changer | Wrong-tool event | Not deciding; required |
+| Safety scanner / light curtain | From risk assessment | Keep-out zones only | Not deciding; required for deployment |
+
+**Example profile** (`configs/hardware/A_5kg_passive.yaml`):
+
+```yaml
+profile: A_5kg_passive
+robot:
+  model: ur5e
+  payload_kg: 5.0
+  reach_mm: 850
+  repeatability_mm: 0.03
+tools:                       # mass and CoG measured from the flange
+  changer:      {mass_kg: 0.35}
+  reciprocator: {mass_kg: null, cog_mm: [0, 0, null], stroke_mm: null, rate_hz: null}
+  sander:       {mass_kg: null, cog_mm: [0, 0, null], pad_mm: null}
+compliance: {type: passive, stiffness_n_per_mm: null, damping: null}
+sensors:
+  force_torque: {type: builtin, noise_n: 3.5, bias_n: 4.0}
+  scanner:      {mount: fixed_above_table, noise_um: null}
+  turntable:    {index_deg: 60, index_error_deg: null, settle_s: null}
+payload_margin_kg: 1.5       # keep ~3.5 kg max on the flange
+```
+
+`null` values are filled in as candidate datasheets arrive. Failures are logged by cause (payload, reach, force band, measurement, seam, cycle time). At week 11, the cheapest profile with no deciding failures becomes the frozen hardware spec.
 
 ---
 
@@ -115,6 +168,9 @@ hpdc-die-finishing-sim/
 │   ├── tools.yaml             # tool stages, grits, contact patch, stroke, wear, change rules
 │   ├── materials.yaml         # H13 / P20: Preston coefficients per tool and grit vs HRC
 │   ├── process.yaml           # force band, stroke speed, sector overlap, stage allowances, stop rules
+│   ├── hardware/              # candidate hardware profiles (see Hardware and sensors)
+│   │   ├── A_5kg_passive.yaml
+│   │   └── B_7kg_active.yaml
 │   └── scenarios/             # S1–S10 validation scenarios
 ├── data/                      # NOT committed (see Data); sample dies live in the shared store
 │   ├── README.md              # where to get the files, naming rules
@@ -208,6 +264,12 @@ python scripts/run_cell.py --die data/die01 --cell configs/cell.yaml \
 
 # Run a single stage only (useful while tuning)
 python scripts/run_cell.py --die data/die01 --stage oil_stone
+
+# Run with a specific hardware profile
+python scripts/run_cell.py --die data/die01 --hardware configs/hardware/A_5kg_passive.yaml
+
+# Compare hardware profiles across all scenarios and summarize failures by cause
+python scripts/compare_hardware.py --profiles configs/hardware/ --scenarios configs/scenarios/
 
 # Run validation scenarios in Isaac Lab (parallel, randomized)
 python scripts/run_scenarios.py --scenarios configs/scenarios/ --num-envs 16
