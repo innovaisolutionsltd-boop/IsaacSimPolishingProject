@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Isaac Sim 6.2.0 + Web Viewer setup for a fresh Ubuntu 24.04 x86_64 GPU VM.
+# Isaac Sim 6.2.0 + Web Viewer setup for a fresh CloudPe Ubuntu 24.04 x86_64 GPU VM.
 #
 # Usage:
 #   chmod +x setup-isaac-sim-6.2.0.sh
@@ -10,7 +10,7 @@
 #   - Ubuntu 24.04 LTS, x86_64
 #   - NVIDIA GPU driver already installed and working (`nvidia-smi`)
 #   - A GPU VM with enough disk space (150 GB recommended)
-#   - Firewall rules configured separately (see final message)
+#   - Cloud firewall rules configured separately (see final message)
 #
 # This installs Docker + NVIDIA Container Toolkit, clones NVIDIA's IsaacSim
 # deployment repository, pulls the prebuilt Isaac Sim 6.2.0 NGC image,
@@ -130,6 +130,19 @@ fi
 cd "${REPO_DIR}"
 [[ -f "${COMPOSE_FILE}" ]] || die "Compose file not found: ${REPO_DIR}/${COMPOSE_FILE}"
 
+log "Creating persistent Isaac Sim cache and data directories"
+ISAAC_DATA_DIR="${HOME}/docker/isaac-sim"
+HUB_CACHE_DIR="${HOME}/.cache/ov/hub"
+${SUDO} mkdir -p \
+  "${ISAAC_DATA_DIR}/cache/main" \
+  "${ISAAC_DATA_DIR}/cache/computecache" \
+  "${ISAAC_DATA_DIR}/config" \
+  "${ISAAC_DATA_DIR}/data" \
+  "${ISAAC_DATA_DIR}/logs" \
+  "${ISAAC_DATA_DIR}/pkg" \
+  "${HUB_CACHE_DIR}"
+${SUDO} chown -R 1234:1234 "${ISAAC_DATA_DIR}" "${HUB_CACHE_DIR}"
+
 log "Detecting this VM's public IPv4 address"
 PUBLIC_IP="$(curl -4 -fsS --max-time 15 https://ifconfig.me || true)"
 if [[ -z "${PUBLIC_IP}" ]]; then
@@ -145,8 +158,22 @@ printf '  Isaac Sim image: %s\n' "${ISAAC_SIM_IMAGE}"
 printf '  ISAACSIM_HOST:   %s\n' "${ISAACSIM_HOST}"
 printf '  Compose file:    %s\n' "${REPO_DIR}/${COMPOSE_FILE}"
 
+log "Restarting Docker before launching Isaac Sim"
+${SUDO} systemctl restart docker
+
+log "Waiting for Docker to become ready"
+for attempt in {1..30}; do
+  if ${SUDO} docker info >/dev/null 2>&1; then
+    break
+  fi
+  if [[ "${attempt}" -eq 30 ]]; then
+    die "Docker did not become ready after restarting. Check: sudo systemctl status docker"
+  fi
+  sleep 2
+done
+
 log "Starting Isaac Sim 6.2.0 from the prebuilt NGC image"
-${SUDO} --preserve-env=ISAACSIM_HOST,ISAAC_SIM_IMAGE \
+${SUDO} env ISAACSIM_HOST="${ISAACSIM_HOST}" ISAAC_SIM_IMAGE="${ISAAC_SIM_IMAGE}" \
   docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" up -d isaac-sim
 
 log "Waiting for Isaac Sim health check (up to ${HEALTH_TIMEOUT_SECONDS} seconds)"
@@ -183,7 +210,7 @@ if [[ "${health:-}" != "healthy" ]]; then
 fi
 
 log "Building and starting the Web Viewer"
-${SUDO} --preserve-env=ISAACSIM_HOST,ISAAC_SIM_IMAGE \
+${SUDO} env ISAACSIM_HOST="${ISAACSIM_HOST}" ISAAC_SIM_IMAGE="${ISAAC_SIM_IMAGE}" \
   docker compose -p "${PROJECT_NAME}" -f "${COMPOSE_FILE}" up --build -d web-viewer
 
 log "Final container status"
