@@ -25,3 +25,11 @@ Then SSH into the VM and run:
 chmod +x setup-isaac-sim-6.2.0.sh
 
 ./setup-isaac-sim-6.2.0.sh
+
+If script does not start WebViewer (Sometimes docker returns unhealthy container for a minute)
+//run from root 
+ISAACSIM_HOST=<YOUR_VM_PUBLIC_IP> \
+ISAAC_SIM_IMAGE=nvcr.io/nvidia/isaac-sim:6.2.0 \
+docker compose -p isim -f tools/docker/docker-compose.yml up --build -d web-viewer
+
+Web Viewer:   http://<YOUR_VM_PUBLIC_IP>:8210
